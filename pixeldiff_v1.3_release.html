@@ -1,0 +1,1255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PixelDiff 优化版</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+/* 完整样式，包含自定义滚动条美化及左对齐调整 */
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#080810;color:#e2e2f0;font-family:'Segoe UI',system-ui,sans-serif;font-size:13px;height:calc(100vh / 1.1);display:flex;flex-direction:column;overflow:hidden;zoom:1.1}
+#topbar{height:48px;background:#11111f;border-bottom:1px solid #252540;display:flex;align-items:center;padding:0 14px;gap:10px;flex-shrink:0;z-index:100}
+.logo{font-family:monospace;font-weight:700;font-size:15px;color:#7c6af7;display:flex;align-items:center;gap:7px;flex-shrink:0}
+.logo-dot{width:8px;height:8px;border-radius:50%;background:#f0516b;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(1.4)}}
+.sep{width:1px;height:24px;background:#252540;flex-shrink:0}
+.mode-tabs{display:flex;gap:2px;background:#18182a;border:1px solid #252540;border-radius:6px;padding:2px}
+.mtab{padding:4px 14px;border-radius:4px;border:none;cursor:pointer;font-size:11px;font-family:monospace;background:transparent;color:#7a7a9a;transition:all .15s}
+.mtab.active{background:#252540;color:#e2e2f0}
+.vbtn{padding:5px 10px;border-radius:4px;border:none;cursor:pointer;font-size:11px;font-family:monospace;background:transparent;color:#7a7a9a;transition:all .15s}
+.vbtn.active{background:#7c6af7;color:#fff}
+.vbtn:hover:not(.active){color:#e2e2f0;background:#18182a}
+.zbtn{width:26px;height:26px;border:1px solid #252540;border-radius:4px;background:#18182a;color:#7a7a9a;cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center}
+.zbtn:hover{color:#e2e2f0;border-color:#7c6af7}
+#zoom-label{font-size:10px;font-family:monospace;color:#7a7a9a;min-width:36px;text-align:center}
+.ml-auto{margin-left:auto}
+.diff-badge{font-size:11px;font-family:monospace;font-weight:700;color:#f0516b;padding:3px 10px;border-radius:20px;background:rgba(240,81,107,.12);border:1px solid rgba(240,81,107,.3);display:none}
+.btn-p{padding:6px 14px;border-radius:5px;border:none;cursor:pointer;background:#7c6af7;color:#fff;font-size:12px;font-weight:500;transition:all .15s}
+.btn-p:hover:not(:disabled){background:#6a59e0}
+.btn-p:disabled{opacity:.4;cursor:not-allowed}
+.btn-s{padding:6px 12px;border-radius:5px;cursor:pointer;font-size:12px;background:#18182a;color:#7a7a9a;border:1px solid #252540;transition:all .15s}
+.btn-s:hover{color:#e2e2f0;border-color:#7c6af7}
+
+#main{flex:1;display:flex;overflow:hidden;min-height:0}
+
+/* ── SHARED panel styles ── */
+.panel-hd{padding:8px 12px;border-bottom:1px solid #252540;font-size:10px;font-family:monospace;color:#7a7a9a;letter-spacing:1px;text-transform:uppercase;display:flex;justify-content:space-between;align-items:center;flex-shrink:0}
+.diff-empty{padding:20px;text-align:center;color:#3a3a58;font-size:11px;line-height:1.9}
+.di-tag{font-size:9px;padding:1px 6px;border-radius:3px;font-family:monospace;font-weight:700;display:inline-block;margin-bottom:3px}
+.di-desc{font-size:11px;color:#7a7a9a;line-height:1.4}
+.di-pos{font-size:9px;color:#3a3a58;font-family:monospace;margin-top:2px}
+.di-dot{width:6px;height:6px;border-radius:50%;margin-top:4px;flex-shrink:0}
+.img-frame{position:relative;border-radius:8px;overflow:hidden;box-shadow:0 4px 28px rgba(0,0,0,.6);flex-shrink:0}
+.frame-lbl{position:absolute;top:8px;left:8px;font-size:10px;font-family:monospace;font-weight:700;padding:2px 7px;border-radius:4px;z-index:10;color:#fff}
+.diff-ov{position:absolute;border:2px solid;cursor:pointer;z-index:20;transition:all .15s;box-sizing:border-box}
+.diff-ov:hover{filter:brightness(1.3)}
+.diff-ov.sel{box-shadow:0 0 0 3px rgba(245,185,66,.5)}
+.diff-ov-n{position:absolute;bottom:100%;left:-1px;margin-bottom:2px;color:#000;font-size:9px;font-family:monospace;font-weight:700;padding:1px 5px;border-radius:3px;white-space:nowrap}
+.spinner{width:38px;height:38px;border:3px solid #252540;border-top-color:#7c6af7;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.analyzing-overlay{position:absolute;inset:0;background:rgba(8,8,16,.88);display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;z-index:200;backdrop-filter:blur(6px)}
+.analyzing-overlay.show{display:flex}
+.prog-txt{font-size:12px;font-family:monospace;color:#7a7a9a}
+.export-row{display:flex;gap:6px;padding:10px 12px;border-top:1px solid #252540;flex-shrink:0}
+.export-btn{flex:1;padding:6px 0;border-radius:5px;cursor:pointer;border:1px solid #252540;background:#18182a;color:#7a7a9a;font-size:10px;font-family:monospace;transition:all .15s}
+.export-btn:hover{border-color:#00d4a0;color:#00d4a0}
+.uz{display:block;border:1.5px dashed #252540;border-radius:8px;padding:10px;text-align:center;cursor:pointer;transition:all .2s;user-select:none;position:relative}
+.uz:hover{border-color:#7c6af7;background:rgba(124,106,247,.05)}
+.uz.loaded{border-style:solid;border-color:#7c6af7}
+.uz input[type=file]{position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.uz-ph{color:#3a3a58;font-size:11px;pointer-events:none}
+.uz-ph .icon{font-size:20px;margin-bottom:3px}
+.uz-prev{width:100%;height:58px;object-fit:contain;border-radius:4px;display:none;pointer-events:none}
+.uz-meta{font-size:9px;color:#7a7a9a;font-family:monospace;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;display:none}
+
+/* 拖拽高亮 */
+.uz.dragover, .buz.dragover { border-color: #7c6af7; background: rgba(124,106,247,.1); }
+
+/* ── SINGLE MODE ── */
+#single-area{flex:1;display:flex;overflow:hidden;min-height:0}
+#left{width:216px;background:#11111f;border-right:1px solid #252540;display:flex;flex-direction:column;flex-shrink:0;overflow:hidden}
+.upload-sec{padding:10px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid #252540}
+#diff-list{flex:1;overflow-y:auto}
+#diff-list::-webkit-scrollbar,#batch-pairs::-webkit-scrollbar,#detail-panel::-webkit-scrollbar,#batch-result-list::-webkit-scrollbar{width:3px}
+#diff-list::-webkit-scrollbar-thumb,#batch-pairs::-webkit-scrollbar-thumb,#detail-panel::-webkit-scrollbar-thumb,#batch-result-list::-webkit-scrollbar-thumb{background:#252540;border-radius:2px}
+.diff-item{padding:9px 14px;border-bottom:1px solid rgba(37,37,64,.5);cursor:pointer;display:flex;gap:8px;align-items:flex-start;transition:background .1s;border-left:2px solid transparent}
+.diff-item:hover{background:#18182a}
+.diff-item.sel{background:rgba(124,106,247,.1);border-left-color:#7c6af7}
+.di-num{font-family:monospace;font-size:10px;color:#3a3a58;min-width:14px;margin-top:2px}
+.di-info{flex:1;min-width:0}
+#canvas-area{flex:1;overflow:auto;background:#080810;position:relative;display:flex;align-items:flex-start;justify-content:flex-start;padding:24px;background-image:radial-gradient(circle at 20% 50%,rgba(124,106,247,.04) 0,transparent 55%),radial-gradient(circle at 80% 20%,rgba(240,81,107,.03) 0,transparent 55%)}
+/* 画布区域滚动条美化 */
+#canvas-area::-webkit-scrollbar { width: 4px; height: 4px; }
+#canvas-area::-webkit-scrollbar-track { background: #11111f; }
+#canvas-area::-webkit-scrollbar-thumb { background: #3a3a58; border-radius: 2px; }
+#canvas-area::-webkit-scrollbar-thumb:hover { background: #7a7a9a; }
+#canvas-area>#canvas-inner,#batch-canvas>#batch-canvas-inner{margin:0} /* 移除自动边距，左对齐 */
+.empty-st{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:14px;color:#3a3a58;text-align:center;pointer-events:none}
+.empty-icon{width:72px;height:72px;border:2px dashed #252540;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:28px}
+#slider-wrap{position:relative;border-radius:8px;overflow:hidden;box-shadow:0 4px 28px rgba(0,0,0,.6);cursor:col-resize;user-select:none;flex-shrink:0}
+#slider-wrap img{position:absolute;top:0;left:0;display:block}
+#slider-handle{position:absolute;top:0;bottom:0;width:2px;background:#fff;z-index:20}
+#slider-knob{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:32px;height:32px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+.blend-ctrls{display:flex;align-items:center;gap:10px;margin-top:10px}
+.blend-ctrls span{font-size:10px;font-family:monospace;color:#7a7a9a;white-space:nowrap}
+.blend-ctrls input{flex:1;accent-color:#7c6af7}
+#right{width:258px;background:#11111f;border-left:1px solid #252540;display:flex;flex-direction:column;flex-shrink:0;overflow:hidden}
+.stats-row{display:flex;gap:6px;padding:10px 12px;border-bottom:1px solid #252540;flex-shrink:0}
+.stat-box{flex:1;background:#18182a;border-radius:6px;padding:8px 4px;text-align:center;border:1px solid #252540}
+.stat-num{font-family:monospace;font-size:18px;font-weight:700}
+.stat-lbl{font-size:9px;color:#3a3a58;margin-top:2px}
+#detail-panel{flex:1;overflow-y:auto;min-height:0}
+#right-export{flex-shrink:0;padding:10px 12px;border-top:1px solid #252540;display:flex;flex-direction:column;gap:6px;background:#11111f}
+.detail-sec{padding:10px 14px;border-bottom:1px solid #252540}
+.detail-lbl{font-size:10px;font-family:monospace;color:#3a3a58;margin-bottom:6px}
+.color-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.swatch{width:24px;height:24px;border-radius:4px;border:1px solid #252540;flex-shrink:0}
+.swatch-info{font-family:monospace;font-size:11px}
+.swatch-name{font-size:9px;color:#7a7a9a;margin-top:2px}
+.vs{color:#3a3a58;font-size:13px}
+.val-chip{background:#18182a;border:1px solid #252540;border-radius:4px;padding:3px 8px;font-family:monospace;font-size:11px}
+.status-btns{display:flex;gap:6px;flex-wrap:wrap}
+.sbtn{padding:4px 10px;border-radius:4px;cursor:pointer;font-size:10px;font-family:monospace;transition:all .15s}
+#note-input{width:100%;height:68px;background:#18182a;border:1px solid #252540;border-radius:6px;color:#e2e2f0;font-size:11px;padding:8px;resize:none;outline:none;font-family:inherit;line-height:1.5}
+#note-input:focus{border-color:#7c6af7}
+
+/* 灵敏度滑块区域 */
+#sensitivity-row{display:flex;gap:8px;padding:8px 12px;border-bottom:1px solid #252540;flex-wrap:wrap}
+.sense-item{display:flex;flex-direction:column;flex:1}
+.sense-item label{font-size:9px;color:#3a3a58;margin-bottom:2px}
+.sense-item input{width:100%;accent-color:#7c6af7}
+
+/* 状态图例 */
+.status-legend{display:flex;gap:12px;padding:6px 12px;border-bottom:1px solid #252540;font-size:9px}
+.legend-item{display:flex;align-items:center;gap:4px}
+
+/* ── BATCH MODE ── */
+#batch-area{flex:1;display:none;overflow:hidden}
+#batch-area.show{display:flex}
+#batch-left{width:240px;background:#11111f;border-right:1px solid #252540;display:flex;flex-direction:column;flex-shrink:0;overflow:hidden}
+#batch-pairs{flex:1;overflow-y:auto}
+.bp-item{padding:10px 12px;border-bottom:1px solid rgba(37,37,64,.5);cursor:pointer;transition:background .1s;border-left:2px solid transparent}
+.bp-item:hover{background:#18182a}
+.bp-item.sel{background:rgba(124,106,247,.1);border-left-color:#7c6af7}
+.bp-name{font-size:12px;color:#e2e2f0;margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bp-meta{font-size:10px;color:#7a7a9a;display:flex;gap:8px;align-items:center}
+.bp-tag{font-size:9px;font-family:monospace;padding:1px 6px;border-radius:3px}
+.bp-waiting{background:rgba(58,58,88,.3);color:#7a7a9a}
+.bp-running{background:rgba(124,106,247,.2);color:#7c6af7}
+.bp-done{background:rgba(0,212,160,.15);color:#00d4a0}
+.prog-wrap{height:2px;background:#252540;border-radius:2px;margin-top:6px}
+.prog-bar{height:2px;border-radius:2px;background:linear-gradient(90deg,#7c6af7,#f0516b);transition:width .4s}
+#batch-center{flex:1;display:flex;flex-direction:column;overflow:hidden;background:#080810}
+#batch-upload-area{padding:14px;border-bottom:1px solid #252540;background:#11111f;flex-shrink:0}
+.buz-row{display:flex;gap:10px;align-items:flex-start}
+.buz-col{flex:1}
+.buz-lbl{font-size:10px;font-family:monospace;color:#7a7a9a;margin-bottom:4px}
+.buz{display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px dashed #252540;border-radius:7px;padding:8px;cursor:pointer;min-height:58px;text-align:center;user-select:none;position:relative;transition:all .2s}
+.buz:hover{border-color:#7c6af7;background:rgba(124,106,247,.04)}
+.buz.loaded{border-style:solid;border-color:#7c6af7}
+.buz input[type=file]{position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.buz-prev{max-width:100%;max-height:50px;object-fit:contain;border-radius:3px;display:none}
+.buz-ph{font-size:11px;color:#3a3a58;pointer-events:none}
+.add-row{display:flex;gap:8px;align-items:center;margin-top:10px}
+#batch-name-input{flex:1;background:#18182a;border:1px solid #252540;border-radius:5px;color:#e2e2f0;font-size:12px;padding:5px 9px;outline:none;font-family:inherit}
+#batch-name-input:focus{border-color:#7c6af7}
+#batch-canvas{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:flex-start;padding:20px;position:relative;background-image:radial-gradient(circle at 80% 20%,rgba(240,81,107,.03) 0,transparent 55%)}
+/* 批量画布滚动条美化 */
+#batch-canvas::-webkit-scrollbar { width: 4px; height: 4px; }
+#batch-canvas::-webkit-scrollbar-track { background: #11111f; }
+#batch-canvas::-webkit-scrollbar-thumb { background: #3a3a58; border-radius: 2px; }
+#batch-canvas::-webkit-scrollbar-thumb:hover { background: #7a7a9a; }
+#batch-canvas>#batch-canvas-inner,#batch-canvas>.empty-st{margin:0}
+#batch-right{width:268px;background:#11111f;border-left:1px solid #252540;display:flex;flex-direction:column;flex-shrink:0;overflow:hidden}
+#batch-summary{display:flex;gap:6px;padding:10px 12px;border-bottom:1px solid #252540}
+.bsum{flex:1;background:#18182a;border:1px solid #252540;border-radius:6px;padding:7px 4px;text-align:center}
+.bsum-num{font-family:monospace;font-size:16px;font-weight:700}
+.bsum-lbl{font-size:9px;color:#3a3a58;margin-top:1px}
+#batch-result-list{flex:1;overflow-y:auto}
+.br-item{padding:9px 14px;border-bottom:1px solid rgba(37,37,64,.5);display:flex;gap:8px;align-items:flex-start;cursor:pointer}
+.br-item:hover{background:#18182a}
+
+/* 批量差异详情浮动面板 */
+#batch-detail-popup{position:fixed;bottom:20px;right:20px;width:280px;background:#1e1e30;border:1px solid #252540;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.6);z-index:300;display:none;flex-direction:column}
+.popup-hd{padding:8px 12px;border-bottom:1px solid #252540;font-size:10px;font-family:monospace;display:flex;justify-content:space-between}
+.popup-close{cursor:pointer;color:#7a7a9a}
+.popup-close:hover{color:#e2e2f0}
+.popup-content{padding:12px;max-height:300px;overflow-y:auto}
+.popup-content .status-btns{margin:8px 0}
+.popup-content textarea{width:100%;height:60px;background:#18182a;border:1px solid #252540;color:#e2e2f0;font-size:11px;padding:5px;resize:none}
+</style>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<div id="topbar">
+  <div class="logo"><div class="logo-dot"></div>PixelDiff</div>
+  <div class="sep"></div>
+  <div class="mode-tabs">
+    <button class="mtab active" id="mt-single" onclick="switchMode('single')">单组对比</button>
+    <button class="mtab"        id="mt-batch"  onclick="switchMode('batch')">批量对比</button>
+  </div>
+  <div class="sep"></div>
+  <div id="view-btns" style="display:flex;gap:2px">
+    <button class="vbtn active" id="vbtn-side"   onclick="setView('side')"> 左右</button>
+    <button class="vbtn"        id="vbtn-top"    onclick="setView('top')"> 上下</button>
+    <button class="vbtn"        id="vbtn-slider" onclick="setView('slider')"> 滑动</button>
+    <button class="vbtn"        id="vbtn-blend"  onclick="setView('blend')"> 融合</button>
+  </div>
+  <div id="zoom-wrap" style="display:flex;align-items:center;gap:4px" title="快捷键: + / - / 0">
+    <button class="zbtn" onclick="changeZoom(-0.25)">−</button>
+    <div id="zoom-label">100%</div>
+    <button class="zbtn" onclick="changeZoom(0.25)">+</button>
+    <button class="zbtn" onclick="resetZoom()" style="font-size:10px;width:auto;padding:0 6px">重置</button>
+  </div>
+  <div class="ml-auto" style="display:flex;gap:8px;align-items:center">
+    <span class="diff-badge" id="diff-badge"></span>
+    <button class="btn-s" id="btn-toggle-ov" onclick="toggleOverlays()" style="display:none;font-size:11px" title="显示/隐藏问题框"><svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z"/><circle cx="8" cy="8" r="2"/></svg> 问题框</button>
+    <button class="btn-p" id="btn-single-analyze" onclick="startAnalyze()"><svg style="display:inline-block;vertical-align:middle;margin-right:5px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.5" cy="6.5" r="4.5"/><line x1="10" y1="10" x2="14" y2="14"/></svg> 开始对比</button>
+    <button class="btn-p" id="btn-batch-all"      onclick="batchAnalyzeAll()" style="display:none"><svg style="display:inline-block;vertical-align:middle;margin-right:5px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.5" cy="6.5" r="4.5"/><line x1="10" y1="10" x2="14" y2="14"/></svg> 全部对比</button>
+    <button class="btn-s" onclick="handleExport()"><svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3l3 3 3-3"/><path d="M3 11v2a1 1 0 001 1h8a1 1 0 001-1v-2"/></svg> 导出</button>
+  </div>
+</div>
+
+<div id="main">
+
+  <!-- ══ SINGLE MODE ══ -->
+  <div id="single-area">
+    <div id="left">
+      <div class="panel-hd">图片管理</div>
+      <div class="upload-sec">
+        <label class="uz" id="zone-a" ondragover="handleDragOver(event)" ondrop="handleDrop(event,'a')">
+          <input type="file" accept="image/*" id="inp-a">
+          <div style="font-size:9px;padding:1px 6px;border-radius:3px;font-family:monospace;font-weight:700;display:inline-block;margin-bottom:5px;background:rgba(124,106,247,.2);color:#7c6af7">A 设计稿</div>
+          <div class="uz-ph" id="ph-a"><svg style="display:block;margin:0 auto 4px;opacity:.4" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="24" height="24" rx="3.5"/><circle cx="9" cy="10" r="2.2"/><path d="M2 20l6-6 4.5 4.5 3.5-3.5 8 7.5"/></svg><span>点击或拖拽上传</span></div>
+          <img class="uz-prev" id="prev-a">
+          <div class="uz-meta" id="meta-a"></div>
+        </label>
+        <label class="uz" id="zone-b" ondragover="handleDragOver(event)" ondrop="handleDrop(event,'b')">
+          <input type="file" accept="image/*" id="inp-b">
+          <div style="font-size:9px;padding:1px 6px;border-radius:3px;font-family:monospace;font-weight:700;display:inline-block;margin-bottom:5px;background:rgba(240,81,107,.2);color:#f0516b">B 实现稿</div>
+          <div class="uz-ph" id="ph-b"><svg style="display:block;margin:0 auto 4px;opacity:.4" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="24" height="24" rx="3.5"/><circle cx="9" cy="10" r="2.2"/><path d="M2 20l6-6 4.5 4.5 3.5-3.5 8 7.5"/></svg><span>点击或拖拽上传</span></div>
+          <img class="uz-prev" id="prev-b">
+          <div class="uz-meta" id="meta-b"></div>
+        </label>
+      </div>
+      <div class="panel-hd">差异列表 <span id="diff-count" style="color:#3a3a58">0 处</span></div>
+      <!-- 状态图例 -->
+      <div class="status-legend">
+        <span class="legend-item"><span class="di-dot" style="background:#f5b942"></span>待修复</span>
+        <span class="legend-item"><span class="di-dot" style="background:#00d4a0"></span>已修复</span>
+        <span class="legend-item"><span class="di-dot" style="background:#3a3a58"></span>忽略</span>
+      </div>
+      <div id="diff-list"><div class="diff-empty">上传两张图片后<br>点击「开始对比」</div></div>
+    </div>
+
+    <div id="canvas-area">
+      <div class="empty-st" id="empty-state">
+        <div class="empty-icon"><svg style="opacity:.5" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="11" height="11" rx="2"/><rect x="17" y="4" width="11" height="11" rx="2"/><rect x="4" y="17" width="24" height="11" rx="2" stroke-dasharray="3 2"/><path d="M16 9.5v13M10 16h12"/></svg></div>
+        <div style="font-size:13px;color:#7a7a9a">上传设计稿与实现稿</div>
+        <div style="font-size:11px;line-height:1.8">支持 PNG / JPG / WEBP</div>
+      </div>
+      <div id="canvas-inner"></div>
+      <div class="analyzing-overlay" id="analyzing">
+        <div class="spinner"></div><div class="prog-txt" id="analyze-text">分析中...</div>
+      </div>
+    </div>
+
+    <div id="right">
+      <div class="panel-hd">差异详情</div>
+      <div id="stats-row" class="stats-row" style="display:none">
+        <div class="stat-box"><div class="stat-num" id="s-total"   style="color:#f0516b">0</div><div class="stat-lbl">总差异</div></div>
+        <div class="stat-box"><div class="stat-num" id="s-pending" style="color:#f5b942">0</div><div class="stat-lbl">待修复</div></div>
+        <div class="stat-box"><div class="stat-num" id="s-fixed"   style="color:#00d4a0">0</div><div class="stat-lbl">已修复</div></div>
+      </div>
+      <!-- 灵敏度调节 -->
+      <div id="sensitivity-row">
+        <div class="sense-item">
+          <label>颜色容差 <span id="thVal">30</span></label>
+          <input type="range" min="0" max="100" value="30" id="threshSlider" oninput="updateSensitivity()">
+        </div>
+        <div class="sense-item">
+          <label>最小区域 <span id="minAreaVal">2</span></label>
+          <input type="range" min="1" max="10" value="2" id="minAreaSlider" oninput="updateSensitivity()">
+        </div>
+      </div>
+      <div id="detail-panel">
+        <div style="padding:20px;text-align:center;color:#3a3a58;font-size:11px;line-height:1.9" id="detail-empty">点击差异列表<br>查看详情</div>
+      </div>
+      <div id="right-export">
+        <div style="display:flex;gap:6px">
+          <button class="export-btn" onclick="exportSingle('md')"><svg style="display:inline-block;vertical-align:middle;margin-right:3px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2h7l3 3v9H3V2z"/><path d="M10 2v3h3"/><line x1="5" y1="8" x2="11" y2="8"/><line x1="5" y1="11" x2="9" y2="11"/></svg> MD</button>
+          <button class="export-btn" onclick="exportSingle('csv')"><svg style="display:inline-block;vertical-align:middle;margin-right:3px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="1.5" y1="6" x2="14.5" y2="6"/><line x1="6" y1="6" x2="6" y2="13.5"/></svg> CSV</button>
+        </div>
+        <button onclick="exportAnnotatedImage()" style="width:100%;padding:8px 0;border-radius:6px;cursor:pointer;border:1.5px solid #7c6af7;background:rgba(124,106,247,.12);color:#7c6af7;font-size:12px;font-weight:600;font-family:monospace;transition:all .2s">
+          <svg style="display:inline-block;vertical-align:middle;margin-right:5px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="1.5"/><rect x="5" y="5" width="6" height="4" rx="1"/><line x1="5" y1="11" x2="11" y2="11"/></svg> 导出标注图（含问题框）
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ BATCH MODE ══ -->
+  <div id="batch-area">
+    <div id="batch-left">
+      <div class="panel-hd">对比组 <span id="batch-count" style="color:#3a3a58">0 组</span></div>
+      <div id="batch-pairs"><div class="diff-empty">在右侧添加对比组</div></div>
+      <div style="padding:10px;border-top:1px solid #252540">
+        <button class="btn-s" style="width:100%;font-size:11px" onclick="batchClearAll()"><svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M5.5 4.5l.5 8h4l.5-8"/></svg> 清空全部</button>
+      </div>
+    </div>
+
+    <div id="batch-center">
+      <div id="batch-upload-area">
+        <div style="display:flex;gap:0;margin-bottom:10px;border:1px solid #252540;border-radius:6px;overflow:hidden">
+          <button id="tab-single" onclick="setUploadTab('single')" style="flex:1;padding:5px;border:none;cursor:pointer;font-size:10px;font-family:monospace;background:#252540;color:#e2e2f0;transition:all .15s">单组添加</button>
+          <button id="tab-folder" onclick="setUploadTab('folder')" style="flex:1;padding:5px;border:none;cursor:pointer;font-size:10px;font-family:monospace;background:transparent;color:#7a7a9a;transition:all .15s"><svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 4.5A1 1 0 012.5 3.5h3.7l1.3 1.5h5a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1V4.5z"/></svg><span>文件夹批量</span></button>
+        </div>
+
+        <div id="up-single">
+          <div class="buz-row">
+            <div class="buz-col">
+              <div class="buz-lbl">A 设计稿</div>
+              <label class="buz" id="buz-a" ondragover="handleDragOver(event)" ondrop="handleDrop(event,'batch-a')">
+                <input type="file" accept="image/*" id="binp-a">
+                <img class="buz-prev" id="bprev-a">
+                <div class="buz-ph" id="bph-a"><svg style="display:inline-block;vertical-align:middle;margin-right:4px;opacity:.5" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><circle cx="5.5" cy="5.5" r="1.2"/><path d="M1.5 11l3.5-3.5 2.5 2.5 2-2 4.5 4"/></svg><span>点击或拖拽</span></div>
+              </label>
+            </div>
+            <div style="display:flex;align-items:center;padding-top:22px;color:#3a3a58;font-size:20px">⇌</div>
+            <div class="buz-col">
+              <div class="buz-lbl">B 实现稿</div>
+              <label class="buz" id="buz-b" ondragover="handleDragOver(event)" ondrop="handleDrop(event,'batch-b')">
+                <input type="file" accept="image/*" id="binp-b">
+                <img class="buz-prev" id="bprev-b">
+                <div class="buz-ph" id="bph-b"><svg style="display:inline-block;vertical-align:middle;margin-right:4px;opacity:.5" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><circle cx="5.5" cy="5.5" r="1.2"/><path d="M1.5 11l3.5-3.5 2.5 2.5 2-2 4.5 4"/></svg><span>点击或拖拽</span></div>
+              </label>
+            </div>
+          </div>
+          <div class="add-row">
+            <input type="text" id="batch-name-input" placeholder="组名（如：首页、登录页）">
+            <button class="btn-p" id="add-pair-btn" onclick="addBatchPair()" disabled>＋ 添加</button>
+          </div>
+        </div>
+
+        <div id="up-folder" style="display:none">
+          <div class="buz-row">
+            <div class="buz-col">
+              <div class="buz-lbl">A 设计稿文件夹</div>
+              <label class="buz" id="buz-fa" style="min-height:52px">
+                <input type="file" accept="image/*" multiple webkitdirectory id="binp-fa">
+                <div class="buz-ph" id="bph-fa"><svg style="display:inline-block;vertical-align:middle;margin-right:4px;opacity:.5" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 4.5A1 1 0 012.5 3.5h3.7l1.3 1.5h5a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1V4.5z"/></svg><span>选择文件夹</span></div>
+              </label>
+              <div id="fa-info" style="font-size:9px;font-family:monospace;color:#7a7a9a;margin-top:4px;min-height:14px"></div>
+            </div>
+            <div style="display:flex;align-items:center;padding-top:22px;color:#3a3a58;font-size:20px">⇌</div>
+            <div class="buz-col">
+              <div class="buz-lbl">B 实现稿文件夹</div>
+              <label class="buz" id="buz-fb" style="min-height:52px">
+                <input type="file" accept="image/*" multiple webkitdirectory id="binp-fb">
+                <div class="buz-ph" id="bph-fb"><svg style="display:inline-block;vertical-align:middle;margin-right:4px;opacity:.5" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 4.5A1 1 0 012.5 3.5h3.7l1.3 1.5h5a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1V4.5z"/></svg><span>选择文件夹</span></div>
+              </label>
+              <div id="fb-info" style="font-size:9px;font-family:monospace;color:#7a7a9a;margin-top:4px;min-height:14px"></div>
+            </div>
+          </div>
+          <div id="folder-match-info" style="font-size:11px;color:#7a7a9a;margin:8px 0 0;display:none"></div>
+          <div style="margin-top:8px">
+            <button class="btn-p" id="add-folder-btn" onclick="addFolderPairs()" disabled style="width:100%">＋ 按文件名匹配并添加所有对比组</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="batch-canvas" style="position:relative">
+        <div class="empty-st" id="batch-empty">
+          <div class="empty-icon"><svg style="opacity:.5" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="11" height="11" rx="2"/><rect x="17" y="4" width="11" height="11" rx="2"/><rect x="4" y="17" width="24" height="11" rx="2" stroke-dasharray="3 2"/><path d="M16 9.5v13M10 16h12"/></svg></div>
+          <div style="font-size:13px;color:#7a7a9a">选择左侧对比组预览</div>
+        </div>
+        <div id="batch-canvas-inner"></div>
+        <div class="analyzing-overlay" id="batch-analyzing">
+          <div class="spinner"></div><div class="prog-txt" id="batch-prog">分析中...</div>
+          <div style="width:80%;margin-top:8px">
+            <div class="prog-wrap" style="width:100%"><div class="prog-bar" id="batch-global-prog" style="width:0%"></div></div>
+            <div style="font-size:9px;color:#7a7a9a;margin-top:4px" id="batch-global-txt"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="batch-right">
+      <div class="panel-hd">汇总报告</div>
+      <div id="batch-summary">
+        <div class="bsum"><div class="bsum-num" id="bs-pairs"   style="color:#7c6af7">0</div><div class="bsum-lbl">对比组</div></div>
+        <div class="bsum"><div class="bsum-num" id="bs-total"   style="color:#f0516b">0</div><div class="bsum-lbl">总差异</div></div>
+        <div class="bsum"><div class="bsum-num" id="bs-pending" style="color:#f5b942">0</div><div class="bsum-lbl">待修复</div></div>
+      </div>
+      <div class="panel-hd" style="font-size:9px;color:#3a3a58">当前组差异</div>
+      <div id="batch-result-list"><div class="diff-empty">选择对比组后显示</div></div>
+      <div class="export-row" style="flex-wrap:wrap;gap:5px">
+        <button class="export-btn" onclick="exportBatch('md')"  style="flex:2"><svg style="display:inline-block;vertical-align:middle;margin-right:3px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2h7l3 3v9H3V2z"/><path d="M10 2v3h3"/><line x1="5" y1="8" x2="11" y2="8"/><line x1="5" y1="11" x2="9" y2="11"/></svg> 汇总 MD</button>
+        <button class="export-btn" onclick="exportBatch('csv')" style="flex:1">CSV</button>
+        <button class="export-btn" onclick="exportBatchAnnotatedImages()" style="flex:3;border-color:#7c6af7;color:#7c6af7"><svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="1.5"/><rect x="5" y="5" width="6" height="4" rx="1"/><line x1="5" y1="11" x2="11" y2="11"/></svg> 导出各组标注图(ZIP)</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 批量模式差异详情浮动面板 -->
+<div id="batch-detail-popup">
+  <div class="popup-hd">
+    <span>差异详情</span>
+    <span class="popup-close" onclick="closeBatchDetail()">✕</span>
+  </div>
+  <div class="popup-content" id="batch-detail-content">
+    <!-- 动态填充 -->
+  </div>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════════════════════════════
+// 全局变量
+var mode = 'single';
+var TC = { color: '#f0516b', text: '#f5b942', layout: '#00d4a0', element: '#7c6af7' };
+var SC = { pending: '#f5b942', fixed: '#00d4a0', ignored: '#3a3a58' };
+
+// 单组变量
+var imgA = null, imgB = null, view = 'side', zoom = 1, diffs = [], selId = null, showOverlays = true;
+
+// 批量变量
+var bPairs = [], bImgA = null, bImgB = null, selPairId = null, bCounter = 0;
+var folderFilesA = {}, folderFilesB = {};
+
+// 灵敏度参数
+var sensitivity = { thresh: 30, minArea: 2 };
+
+// 空格拖拽相关变量（优化版）
+var spacePressed = false;
+var dragging = false;
+var dragStartX = 0, dragStartY = 0;
+var dragStartScrollLeft = 0, dragStartScrollTop = 0;
+var rafId = null; // 用于 requestAnimationFrame 节流
+
+// ── 工具函数 ───────────────────────────────────────────────────────────────
+function readFile(f) {
+  return new Promise(function (res, rej) {
+    var r = new FileReader();
+    r.onload = function (e) { res(e.target.result); };
+    r.onerror = rej;
+    r.readAsDataURL(f);
+  });
+}
+function loadImg(src) {
+  return new Promise(function (res, rej) {
+    var i = new Image();
+    i.onload = function () { res(i); };
+    i.onerror = rej;
+    i.src = src;
+  });
+}
+function ts() { return new Date().toISOString().slice(0, 10); }
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function safeFilename(name) { return name.replace(/[\\/:*?"<>|]/g, '_'); }
+
+// 拖拽上传处理
+function handleDragOver(e) { e.preventDefault(); e.currentTarget.classList.add('dragover'); }
+function handleDrop(e, target) {
+  e.preventDefault();
+  e.currentTarget.classList.remove('dragover');
+  var file = e.dataTransfer.files[0];
+  if (!file || !file.type.startsWith('image/')) return;
+  // 根据 target 将文件设置到对应 input
+  if (target === 'a') document.getElementById('inp-a').files = e.dataTransfer.files;
+  else if (target === 'b') document.getElementById('inp-b').files = e.dataTransfer.files;
+  else if (target === 'batch-a') document.getElementById('binp-a').files = e.dataTransfer.files;
+  else if (target === 'batch-b') document.getElementById('binp-b').files = e.dataTransfer.files;
+  // 手动触发 change 事件
+  var ev = new Event('change', { bubbles: true });
+  if (target === 'a') document.getElementById('inp-a').dispatchEvent(ev);
+  else if (target === 'b') document.getElementById('inp-b').dispatchEvent(ev);
+  else if (target === 'batch-a') document.getElementById('binp-a').dispatchEvent(ev);
+  else if (target === 'batch-b') document.getElementById('binp-b').dispatchEvent(ev);
+}
+
+// ── 模式切换 ───────────────────────────────────────────────────────────────
+function switchMode(m) {
+  mode = m;
+  document.getElementById('mt-single').classList.toggle('active', m === 'single');
+  document.getElementById('mt-batch').classList.toggle('active', m === 'batch');
+  document.getElementById('single-area').style.display = m === 'single' ? 'flex' : 'none';
+  document.getElementById('batch-area').className = m === 'batch' ? 'show' : '';
+  document.getElementById('view-btns').style.display = m === 'single' ? 'flex' : 'none';
+  document.getElementById('zoom-wrap').style.display = m === 'single' ? 'flex' : 'none';
+  document.getElementById('btn-single-analyze').style.display = m === 'single' ? '' : 'none';
+  document.getElementById('btn-batch-all').style.display = m === 'batch' ? '' : 'none';
+  document.getElementById('diff-badge').style.display = 'none';
+  closeBatchDetail();
+  // 切换模式时重置空格拖拽状态
+  spacePressed = false;
+  dragging = false;
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+}
+
+// ── 像素差异引擎（支持灵敏度参数） ─────────────────────────────────────────
+function pixelDiff(sA, sB, onProg, thresh, minArea) {
+  return new Promise(function (resolve) {
+    var W = 800, H = Math.round(800 * sA.h / sA.w);
+    var cA = document.createElement('canvas'), cB = document.createElement('canvas');
+    cA.width = cB.width = W; cA.height = cB.height = H;
+    onProg('像素比较 10%');
+    var eA = new Image(), eB = new Image();
+    eA.onload = function () {
+      cA.getContext('2d').drawImage(eA, 0, 0, W, H);
+      onProg('颜色分析 35%');
+      eB.onload = function () {
+        cB.getContext('2d').drawImage(eB, 0, 0, W, H);
+        onProg('区域检测 65%');
+        setTimeout(function () {
+          var pA = cA.getContext('2d').getImageData(0, 0, W, H).data;
+          var pB = cB.getContext('2d').getImageData(0, 0, W, H).data;
+          onProg('生成报告 90%');
+          resolve(computeRegions(pA, pB, W, H, sA.w, sA.h, thresh, minArea));
+        }, 20);
+      };
+      eB.src = sB.url;
+    };
+    eA.src = sA.url;
+  });
+}
+
+function computeRegions(pA, pB, W, H, oW, oH, thresh, minArea) {
+  var TH = thresh || 30;
+  var MIN_REGION = minArea || 2;
+  var CELL = 8;
+  var cw = Math.ceil(W / CELL), ch = Math.ceil(H / CELL);
+  var bd = new Uint8Array(cw * ch);
+  for (var by = 0; by < ch; by++) for (var bx = 0; bx < cw; bx++) {
+    var cnt = 0;
+    for (var dy = 0; dy < CELL; dy++) for (var dx = 0; dx < CELL; dx++) {
+      var px = bx * CELL + dx, py = by * CELL + dy;
+      if (px < W && py < H) {
+        var p = (py * W + px) * 4;
+        if (Math.abs(pA[p] - pB[p]) > TH || Math.abs(pA[p + 1] - pB[p + 1]) > TH || Math.abs(pA[p + 2] - pB[p + 2]) > TH) cnt++;
+      }
+    }
+    if (cnt > CELL * CELL * 0.2) bd[by * cw + bx] = 1;
+  }
+  var lb = new Int32Array(cw * ch), lid = 0, regs = [];
+  for (var by = 0; by < ch; by++) for (var bx = 0; bx < cw; bx++) {
+    if (!bd[by * cw + bx] || lb[by * cw + bx]) continue;
+    lid++; var stk = [[bx, by]], r = { x0: bx, y0: by, x1: bx, y1: by, n: 0, cx: 0, cy: 0 };
+    while (stk.length) {
+      var pt = stk.pop(), x = pt[0], y = pt[1];
+      if (x < 0 || x >= cw || y < 0 || y >= ch || !bd[y * cw + x] || lb[y * cw + x]) continue;
+      lb[y * cw + x] = lid; r.n++;
+      if (x < r.x0) r.x0 = x; if (x > r.x1) r.x1 = x; if (y < r.y0) r.y0 = y; if (y > r.y1) r.y1 = y;
+      stk.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+    }
+    r.cx = Math.round((r.x0 + r.x1) / 2) * CELL; r.cy = Math.round((r.y0 + r.y1) / 2) * CELL; regs.push(r);
+  }
+  var MG = 3, mg = true;
+  while (mg) {
+    mg = false;
+    for (var i = 0; i < regs.length; i++) for (var j = i + 1; j < regs.length; j++) {
+      var a = regs[i], b = regs[j];
+      if (a.x1 + MG >= b.x0 && b.x1 + MG >= a.x0 && a.y1 + MG >= b.y0 && b.y1 + MG >= a.y0) {
+        a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0); a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1); a.n += b.n; regs.splice(j, 1); mg = true; j--;
+      }
+    }
+  }
+  regs = regs.filter(function (r) { return r.n >= MIN_REGION; });
+  regs.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
+  if (regs.length > 20) regs = regs.slice(0, 20);
+  var h2 = function (v) { return ('0' + v.toString(16)).slice(-2); };
+  return regs.map(function (r, idx) {
+    var px1 = r.x0 * CELL, py1 = r.y0 * CELL, px2 = Math.min((r.x1 + 1) * CELL, W), py2 = Math.min((r.y1 + 1) * CELL, H);
+    var ox1 = Math.round(px1 * oW / W), oy1 = Math.round(py1 * oH / H), ox2 = Math.round(px2 * oW / W), oy2 = Math.round(py2 * oH / H);
+    var ci = (Math.min(r.cy, H - 1) * W + Math.min(r.cx, W - 1)) * 4;
+    var ra = pA[ci], ga = pA[ci + 1], ba = pA[ci + 2], rb = pB[ci], gb = pB[ci + 1], bb = pB[ci + 2];
+    var cA2 = '#' + h2(ra) + h2(ga) + h2(ba), cB2 = '#' + h2(rb) + h2(gb) + h2(bb);
+    var dr = Math.abs(ra - rb), dg = Math.abs(ga - gb), db2 = Math.abs(ba - bb), rw = ox2 - ox1, rh = oy2 - oy1;
+    var tp, lb2, ds, im;
+    if (dr > 40 || dg > 40 || db2 > 40) { tp = 'color'; lb2 = '颜色不符'; ds = cA2; im = cB2; }
+    else if (rw > rh * 4) { tp = 'layout'; lb2 = '布局差异'; ds = '横向偏差'; im = '横向偏差'; }
+    else if (rh > rw * 4) { tp = 'layout'; lb2 = '布局差异'; ds = '纵向偏差'; im = '纵向偏差'; }
+    else { tp = 'element'; lb2 = '元素差异'; ds = '区域A'; im = '区域B'; }
+    var desc = { color: '区域颜色存在明显差异', layout: '布局间距或对齐不符', element: '元素样式或内容不符' }[tp];
+    return { id: idx + 1, type: tp, label: lb2, desc: desc, x: ox1, y: oy1, w: ox2 - ox1, h: oy2 - oy1, design: ds, impl: im, status: 'pending', note: '' };
+  });
+}
+
+// ── 单组模式 ───────────────────────────────────────────────────────────────
+function initUpload(w) {
+  var inp = document.getElementById('inp-' + w);
+  inp.addEventListener('change', function () {
+    var f = inp.files[0]; if (!f) return;
+    readFile(f).then(function (url) { loadImg(url).then(function (img) {
+      var d = { url: url, w: img.naturalWidth, h: img.naturalHeight, name: f.name };
+      if (w === 'a') imgA = d; else imgB = d;
+      document.getElementById('prev-' + w).src = url;
+      document.getElementById('prev-' + w).style.display = 'block';
+      document.getElementById('ph-' + w).style.display = 'none';
+      document.getElementById('meta-' + w).textContent = img.naturalWidth + '×' + img.naturalHeight + ' · ' + f.name;
+      document.getElementById('meta-' + w).style.display = 'block';
+      document.getElementById('zone-' + w).classList.add('loaded');
+      renderCanvas();
+    });});
+  });
+}
+initUpload('a'); initUpload('b');
+
+function setView(v) {
+  view = v;
+  ['side', 'top', 'slider', 'blend'].forEach(function (m) { document.getElementById('vbtn-' + m).classList.toggle('active', m === v); });
+  renderCanvas();
+}
+function changeZoom(d) {
+  zoom = Math.round(Math.max(0.25, Math.min(4, zoom + d)) * 10) / 10;
+  document.getElementById('zoom-label').textContent = Math.round(zoom * 100) + '%';
+  renderCanvas();
+}
+function resetZoom() { zoom = 1; document.getElementById('zoom-label').textContent = '100%'; renderCanvas(); }
+
+function fitSize(nw, nh, maxW, maxH) {
+  if (!nw || !nh) return { w: Math.min(480, maxW), h: Math.min(340, maxH) };
+  var s = Math.min(1, maxW / nw, maxH / nh); return { w: Math.round(nw * s), h: Math.round(nh * s) };
+}
+
+// 核心渲染函数（已修改：A图不显示差异框，且滑动/融合模式不显示任何框）
+function renderCanvas() {
+  var inner = document.getElementById('canvas-inner'), empty = document.getElementById('empty-state');
+  if (!imgA && !imgB) { empty.style.display = 'flex'; inner.innerHTML = ''; return; }
+  empty.style.display = 'none';
+  var area = document.getElementById('canvas-area'), aw = area.clientWidth || 640, ah = area.clientHeight || 480, pad = 48;
+  var ref = imgA || imgB, isV = (view === 'top');
+  var maxW = isV ? (aw - pad) : Math.floor((aw - pad - 8) / 2), maxH = ah - pad;
+  var base = fitSize(ref.w, ref.h, maxW, maxH), W = Math.round(base.w * zoom), H = Math.round(base.h * zoom);
+  if (view === 'slider') { renderSlider(W, H); return; }
+  if (view === 'blend') { renderBlend(W, H); return; }
+  // 左右/上下视图：差异框只出现在B图
+  var html = makeFrame(imgA, 'A 设计稿', 'rgba(124,106,247,.85)', W, H, false) +
+             makeFrame(imgB, 'B 实现稿', 'rgba(240,81,107,.85)', W, H, true);
+  inner.innerHTML = isV ? '<div style="display:flex;flex-direction:column;gap:6px">' + html + '</div>' :
+                         '<div style="display:flex;gap:6px;align-items:flex-start">' + html + '</div>';
+  bindOv();
+}
+
+function makeFrame(obj, lbl, bg, W, H, withOv) {
+  var natW = obj ? obj.w : (imgA || imgB).w, natH = obj ? obj.h : (imgA || imgB).h;
+  var ovHtml = (withOv && obj && diffs.length && showOverlays) ? makeOv(W, H, diffs, natW, natH) : '';
+  var imgHtml = obj ? '<img src="' + obj.url + '" style="position:absolute;top:0;left:0;width:' + W + 'px;height:' + H + 'px;display:block">' + ovHtml :
+                      '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#3a3a58;font-size:12px">等待上传</div>';
+  return '<div class="img-frame" style="width:' + W + 'px;height:' + H + 'px"><span class="frame-lbl" style="background:' + bg + '">' + lbl + '</span>' + imgHtml + '</div>';
+}
+
+function makeOv(W, H, ds, natW, natH) {
+  if (!showOverlays) return '';
+  var sx = W / natW, sy = H / natH;
+  return ds.map(function (d) {
+    var sel = d.id === selId ? ' sel' : '', tc = TC[d.type] || '#7c6af7', bc = d.id === selId ? '#f5b942' : tc;
+    var x = Math.round(d.x * sx), y = Math.round(d.y * sy);
+    var w = Math.max(Math.round(d.w * sx), 20), h = Math.max(Math.round(d.h * sy), 20);
+    return '<div class="diff-ov' + sel + '" data-id="' + d.id + '" style="left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px;border-color:' + bc + ';background:' + bc + '18" oncontextmenu="showContextMenu(event,' + d.id + ')">' +
+           '<div class="diff-ov-n" style="background:' + bc + '">' + d.id + '</div></div>';
+  }).join('');
+}
+function bindOv() {
+  document.querySelectorAll('.diff-ov').forEach(function (el) {
+    el.addEventListener('click', function (e) { e.stopPropagation(); selectDiff(parseInt(el.getAttribute('data-id'))); });
+  });
+}
+
+// 右键菜单快速改状态
+function showContextMenu(e, id) {
+  e.preventDefault();
+  var d = diffs.find(x => x.id === id);
+  if (!d) return;
+  var menu = document.createElement('div');
+  menu.style.position = 'fixed';
+  menu.style.left = e.clientX + 'px';
+  menu.style.top = e.clientY + 'px';
+  menu.style.background = '#1e1e30';
+  menu.style.border = '1px solid #252540';
+  menu.style.borderRadius = '4px';
+  menu.style.padding = '4px 0';
+  menu.style.zIndex = 1000;
+  menu.innerHTML = '<div onclick="setSt(' + id + ',\'pending\');this.parentElement.remove()" style="padding:6px 16px;cursor:pointer">待修复</div>' +
+                   '<div onclick="setSt(' + id + ',\'fixed\');this.parentElement.remove()" style="padding:6px 16px;cursor:pointer">已修复</div>' +
+                   '<div onclick="setSt(' + id + ',\'ignored\');this.parentElement.remove()" style="padding:6px 16px;cursor:pointer">忽略</div>';
+  document.body.appendChild(menu);
+  document.addEventListener('click', function rm() { menu.remove(); document.removeEventListener('click', rm); }, { once: true });
+}
+
+// 滑动视图（完全隐藏差异框）
+var slPct = 50, slDrag = false;
+function renderSlider(W, H) {
+  var inner = document.getElementById('canvas-inner');
+  if (!imgA || !imgB) { inner.innerHTML = '<div style="color:#3a3a58;font-size:13px;padding:20px">此模式需要两张图片</div>'; return; }
+  inner.innerHTML = '<div id="slider-wrap" style="width:' + W + 'px;height:' + H + 'px">' +
+                   '<img src="' + imgA.url + '" style="width:' + W + 'px;height:' + H + 'px" id="sl-a">' +
+                   '<img src="' + imgB.url + '" style="width:' + W + 'px;height:' + H + 'px;clip-path:inset(0 ' + (100 - slPct) + '% 0 0)" id="sl-b">' +
+                   '<div id="slider-handle" style="left:' + slPct + '%"><div id="slider-knob"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#333" stroke-width="1.5" stroke-linecap="round"><path d="M4 2l-3 5 3 5M10 2l3 5-3 5"/></svg></div></div>' +
+                   '<span class="frame-lbl" style="background:rgba(124,106,247,.85)">A</span>' +
+                   '<span class="frame-lbl" style="background:rgba(240,81,107,.85);left:auto;right:8px">B</span>' +
+                   '</div>';
+  var wrap = document.getElementById('slider-wrap');
+  wrap.addEventListener('mousedown', function (e) { slDrag = true; moveSl(e); });
+  wrap.addEventListener('touchstart', function (e) { slDrag = true; moveSl(e.touches[0]); }, { passive: true });
+}
+document.addEventListener('mousemove', function (e) { if (slDrag) moveSl(e); });
+document.addEventListener('mouseup', function () { slDrag = false; });
+document.addEventListener('touchmove', function (e) { if (slDrag) moveSl(e.touches[0]); }, { passive: true });
+document.addEventListener('touchend', function () { slDrag = false; });
+function moveSl(e) { var wrap = document.getElementById('slider-wrap'); if (!wrap) return; var r = wrap.getBoundingClientRect(), pct = Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)); slPct = pct; document.getElementById('slider-handle').style.left = pct + '%'; document.getElementById('sl-b').style.clipPath = 'inset(0 ' + (100 - pct) + '% 0 0)'; }
+
+// 融合视图（完全隐藏差异框）
+var blOp = 50;
+function renderBlend(W, H) {
+  var inner = document.getElementById('canvas-inner');
+  if (!imgA || !imgB) { inner.innerHTML = '<div style="color:#3a3a58;font-size:13px;padding:20px">此模式需要两张图片</div>'; return; }
+  inner.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;gap:12px">' +
+                   '<div style="position:relative;width:' + W + 'px;height:' + H + 'px;border-radius:8px;overflow:hidden;box-shadow:0 4px 28px rgba(0,0,0,.6)">' +
+                   '<img src="' + imgA.url + '" style="position:absolute;top:0;left:0;width:' + W + 'px;height:' + H + 'px">' +
+                   '<img src="' + imgB.url + '" id="bl-b" style="position:absolute;top:0;left:0;width:' + W + 'px;height:' + H + 'px;opacity:' + (blOp / 100) + '">' +
+                   '<span class="frame-lbl" style="background:rgba(124,106,247,.85)">A+B</span>' +
+                   '</div><div class="blend-ctrls" style="width:' + W + 'px"><span>A</span><input type="range" min="0" max="100" value="' + blOp + '" oninput="setBlend(this.value)"><span>B <b id="bl-pct">' + blOp + '%</b></span></div></div>';
+}
+function setBlend(v) { blOp = parseInt(v); var b = document.getElementById('bl-b'); if (b) b.style.opacity = blOp / 100; var p = document.getElementById('bl-pct'); if (p) p.textContent = blOp + '%'; }
+
+// 分析开始
+function startAnalyze() {
+  if (!imgA || !imgB) { alert('请先上传设计稿（A）和实现稿（B）'); return; }
+  var btn = document.getElementById('btn-single-analyze');
+  btn.disabled = true;
+  document.getElementById('analyzing').classList.add('show');
+  pixelDiff(imgA, imgB, function (p) { document.getElementById('analyze-text').textContent = p; }, sensitivity.thresh, sensitivity.minArea).then(function (res) {
+    diffs = res;
+    showOverlays = true;
+    document.getElementById('analyzing').classList.remove('show');
+    btn.disabled = false;
+    renderDiffList(); updateStats(); renderCanvas();
+    document.getElementById('stats-row').style.display = 'flex';
+    document.getElementById('diff-badge').style.display = '';
+    document.getElementById('detail-empty').style.display = 'none';
+    document.getElementById('btn-toggle-ov').style.display = '';
+  });
+}
+
+function renderDiffList() {
+  var list = document.getElementById('diff-list');
+  document.getElementById('diff-count').textContent = diffs.length + ' 处';
+  if (!diffs.length) { list.innerHTML = '<div class="diff-empty">暂无差异</div>'; return; }
+  list.innerHTML = diffs.map(function (d) {
+    var tc = TC[d.type] || '#7c6af7', sel = d.id === selId ? ' sel' : '';
+    return '<div class="diff-item' + sel + '" onclick="selectDiff(' + d.id + ')">' + '<span class="di-num">' + d.id + '</span><div class="di-info"><span class="di-tag" style="background:' + tc + '22;color:' + tc + '">' + d.label + '</span><div class="di-desc">' + d.desc + '</div><div class="di-pos">' + d.x + ',' + d.y + ' / ' + d.w + '×' + d.h + '</div></div><div class="di-dot" style="background:' + SC[d.status] + '"></div></div>';
+  }).join('');
+}
+function updateStats() {
+  var p = diffs.filter(function (d) { return d.status === 'pending'; }).length, f = diffs.filter(function (d) { return d.status === 'fixed'; }).length;
+  document.getElementById('s-total').textContent = diffs.length;
+  document.getElementById('s-pending').textContent = p;
+  document.getElementById('s-fixed').textContent = f;
+  document.getElementById('diff-badge').textContent = p + ' 处差异';
+  document.getElementById('diff-badge').style.display = diffs.length ? '' : 'none';
+}
+function selectDiff(id) { selId = id; renderDiffList(); renderCanvas(); renderDetail(); }
+function renderDetail() {
+  var d = diffs.find(function (x) { return x.id === selId; }); if (!d) return;
+  var panel = document.getElementById('detail-panel'), tc = TC[d.type] || '#7c6af7', isC = d.type === 'color';
+  var cmp = isC ? '<div class="color-row"><div class="swatch" style="background:' + d.design + '"></div><div><div class="swatch-info">' + d.design + '</div><div class="swatch-name">设计稿</div></div><span class="vs">→</span><div class="swatch" style="background:' + d.impl + '"></div><div><div class="swatch-info">' + d.impl + '</div><div class="swatch-name">实现稿</div></div></div>'
+                : '<div style="display:flex;gap:8px;align-items:center"><span class="val-chip" style="color:#7c6af7">' + d.design + '</span><span class="vs">→</span><span class="val-chip" style="color:#f0516b">' + d.impl + '</span></div>';
+  var sbtns = [['pending', '待修复', '#f5b942'], ['fixed', '已修复', '#00d4a0'], ['ignored', '忽略', '#3a3a58']].map(function (s) { var act = d.status === s[0]; return '<button class="sbtn" onclick="setSt(' + d.id + ',\'' + s[0] + '\')" style="border:1px solid ' + (act ? s[2] : s[2] + '55') + ';color:' + (act ? s[2] : s[2] + '88') + ';background:' + (act ? s[2] + '22' : 'transparent') + '">' + s[1] + '</button>'; }).join('');
+  panel.innerHTML = '<div class="detail-sec"><div class="detail-lbl">差异类型</div><span class="di-tag" style="background:' + tc + '22;color:' + tc + ';font-size:11px">' + d.label + '</span></div>' +
+    '<div class="detail-sec"><div class="detail-lbl">位置 & 尺寸</div><div style="font-family:monospace;font-size:11px">X:' + d.x + ' Y:' + d.y + '<br>W:' + d.w + ' H:' + d.h + '</div></div>' +
+    '<div class="detail-sec"><div class="detail-lbl">差异对比</div>' + cmp + '</div>' +
+    '<div class="detail-sec"><div class="detail-lbl">状态</div><div class="status-btns">' + sbtns + '</div></div>' +
+    '<div class="detail-sec" style="border:none"><div class="detail-lbl">备注</div><textarea id="note-input" placeholder="修复建议、责任人..." onchange="setNote(' + d.id + ',this.value)">' + (d.note || '') + '</textarea></div>';
+}
+function setSt(id, s) { var d = diffs.find(function (x) { return x.id === id; }); if (d) { d.status = s; updateStats(); renderDiffList(); renderDetail(); } }
+function setNote(id, v) { var d = diffs.find(function (x) { return x.id === id; }); if (d) d.note = v; }
+function toggleOverlays() {
+  showOverlays = !showOverlays;
+  var btn = document.getElementById('btn-toggle-ov');
+  btn.innerHTML = '<svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z"/><circle cx="8" cy="8" r="2"/></svg> 问题框';
+  if (!showOverlays) btn.innerHTML = '<svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1 1l14 14M6.7 6.8A2 2 0 0010.2 9.3M4.2 4.3C2.6 5.4 1 8 1 8s2.5 5 7 5c1.4 0 2.7-.4 3.8-1M7 3.1C7.3 3 7.7 3 8 3c4.5 0 7 5 7 5s-.6 1.2-1.7 2.4"/></svg> 问题框';
+  btn.style.borderColor = showOverlays ? '#252540' : '#7c6af7';
+  btn.style.color = showOverlays ? '#7a7a9a' : '#7c6af7';
+  renderCanvas();
+}
+
+function updateSensitivity() {
+  var th = document.getElementById('threshSlider').value;
+  var ma = document.getElementById('minAreaSlider').value;
+  document.getElementById('thVal').textContent = th;
+  document.getElementById('minAreaVal').textContent = ma;
+  sensitivity.thresh = parseInt(th);
+  sensitivity.minArea = parseInt(ma);
+}
+
+// ── 滚轮缩放 ─────────────────────────────────────────────────────────────
+document.getElementById('canvas-area').addEventListener('wheel', function (e) {
+  if (mode !== 'single') return;
+  e.preventDefault();
+  var delta = e.deltaY > 0 ? -0.1 : 0.1;
+  changeZoom(delta);
+}, { passive: false });
+
+// ── 空格拖拽（优化版） ──────────────────────────────────────────────────
+document.addEventListener('keydown', function (e) {
+  if (mode !== 'single') return;
+  if (e.code === 'Space' && !spacePressed) {
+    spacePressed = true;
+    e.preventDefault();
+    document.body.style.cursor = 'grab';
+    document.body.style.userSelect = 'none'; // 禁用文本选择
+  }
+});
+document.addEventListener('keyup', function (e) {
+  if (e.code === 'Space') {
+    spacePressed = false;
+    if (!dragging) document.body.style.cursor = '';
+    document.body.style.userSelect = ''; // 恢复文本选择
+  }
+});
+document.getElementById('canvas-area').addEventListener('mousedown', function (e) {
+  if (mode !== 'single') return;
+  if (spacePressed && e.button === 0) {
+    e.preventDefault();
+    dragging = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    dragStartScrollLeft = this.scrollLeft;
+    dragStartScrollTop = this.scrollTop;
+    document.body.style.cursor = 'grabbing';
+  }
+});
+document.addEventListener('mousemove', function (e) {
+  if (mode !== 'single' || !dragging) return;
+  e.preventDefault();
+  // 使用 requestAnimationFrame 节流
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(function () {
+    var dx = e.clientX - dragStartX;
+    var dy = e.clientY - dragStartY;
+    var canvas = document.getElementById('canvas-area');
+    canvas.scrollLeft = dragStartScrollLeft - dx;
+    canvas.scrollTop = dragStartScrollTop - dy;
+    rafId = null;
+  });
+});
+document.addEventListener('mouseup', function (e) {
+  if (mode !== 'single' || !dragging) return;
+  dragging = false;
+  if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  document.body.style.cursor = spacePressed ? 'grab' : '';
+});
+
+// ── 批量模式 ───────────────────────────────────────────────────────────────
+function setUploadTab(t) {
+  document.getElementById('up-single').style.display = t === 'single' ? '' : 'none';
+  document.getElementById('up-folder').style.display = t === 'folder' ? '' : 'none';
+  document.getElementById('tab-single').style.background = t === 'single' ? '#252540' : 'transparent';
+  document.getElementById('tab-single').style.color = t === 'single' ? '#e2e2f0' : '#7a7a9a';
+  document.getElementById('tab-folder').style.background = t === 'folder' ? '#252540' : 'transparent';
+  document.getElementById('tab-folder').style.color = t === 'folder' ? '#e2e2f0' : '#7a7a9a';
+}
+
+function initBatchUpload(w) {
+  var inp = document.getElementById('binp-' + w);
+  inp.addEventListener('change', function () {
+    var f = inp.files[0]; if (!f) return;
+    readFile(f).then(function (url) { loadImg(url).then(function (img) {
+      var d = { url: url, w: img.naturalWidth, h: img.naturalHeight, name: f.name };
+      if (w === 'a') bImgA = d; else bImgB = d;
+      document.getElementById('bprev-' + w).src = url;
+      document.getElementById('bprev-' + w).style.display = 'block';
+      document.getElementById('bph-' + w).style.display = 'none';
+      document.getElementById('buz-' + w).classList.add('loaded');
+      document.getElementById('add-pair-btn').disabled = !(bImgA && bImgB);
+    });});
+  });
+}
+initBatchUpload('a'); initBatchUpload('b');
+
+function normName(name) {
+  var parts = name.split('/'); var base = parts[parts.length - 1];
+  return base.replace(/\.[^.]+$/, '').toLowerCase(); // 忽略扩展名
+}
+function initFolderUpload(which) {
+  var inp = document.getElementById('binp-f' + which);
+  inp.addEventListener('change', function () {
+    var files = Array.from(inp.files).filter(function (f) { return f.type.startsWith('image/'); });
+    var map = {};
+    files.forEach(function (f) { map[normName(f.name)] = f; });
+    if (which === 'a') { folderFilesA = map; } else { folderFilesB = map; }
+    var infoEl = document.getElementById('f' + which + '-info');
+    infoEl.textContent = files.length + ' 张图片';
+    document.getElementById('buz-f' + which).classList.toggle('loaded', files.length > 0);
+    document.getElementById('bph-f' + which).textContent = files.length + ' 张图片已选择';
+    updateFolderMatch();
+  });
+}
+initFolderUpload('a'); initFolderUpload('b');
+
+function updateFolderMatch() {
+  var keysA = Object.keys(folderFilesA), keysB = Object.keys(folderFilesB);
+  if (!keysA.length || !keysB.length) {
+    document.getElementById('folder-match-info').style.display = 'none';
+    document.getElementById('add-folder-btn').disabled = true;
+    return;
+  }
+  var matched = keysA.filter(function (k) { return folderFilesB[k]; });
+  var unmatchedA = keysA.filter(function (k) { return !folderFilesB[k]; });
+  var unmatchedB = keysB.filter(function (k) { return !folderFilesA[k]; });
+  var info = document.getElementById('folder-match-info');
+  info.style.display = '';
+  info.innerHTML = '<span style="color:#00d4a0">✓ 匹配 ' + matched.length + ' 组</span>' +
+    (unmatchedA.length ? ' &nbsp;<span style="color:#f5b942">A独有 ' + unmatchedA.length + '</span>' : '') +
+    (unmatchedB.length ? ' &nbsp;<span style="color:#f5b942">B独有 ' + unmatchedB.length + '</span>' : '');
+  document.getElementById('add-folder-btn').disabled = matched.length === 0;
+  document.getElementById('add-folder-btn').textContent = '＋ 添加 ' + matched.length + ' 组对比';
+}
+
+function addFolderPairs() {
+  var keysA = Object.keys(folderFilesA);
+  var matched = keysA.filter(function (k) { return folderFilesB[k]; });
+  if (!matched.length) { alert('没有找到同名文件'); return; }
+  var btn = document.getElementById('add-folder-btn');
+  btn.disabled = true; btn.textContent = '加载中...';
+  var done = 0;
+  matched.forEach(function (name) {
+    var fA = folderFilesA[name], fB = folderFilesB[name];
+    Promise.all([readFile(fA), readFile(fB)]).then(function (urls) {
+      return Promise.all([loadImg(urls[0]), loadImg(urls[1])]).then(function (imgs) {
+        return {
+          a: { url: urls[0], w: imgs[0].naturalWidth, h: imgs[0].naturalHeight, name: fA.name },
+          b: { url: urls[1], w: imgs[1].naturalWidth, h: imgs[1].naturalHeight, name: fB.name }
+        };
+      });
+    }).then(function (pair) {
+      bCounter++;
+      var gname = name; // 已经去除扩展名
+      bPairs.push({ id: bCounter, name: gname, imgA: pair.a, imgB: pair.b, status: 'waiting', diffs: [] });
+      done++;
+      if (done === matched.length) {
+        btn.disabled = false; btn.textContent = '＋ 添加 ' + matched.length + ' 组对比';
+        renderBatchPairs(); updateBatchSummary();
+        if (!selPairId && bPairs.length) { selectPair(bPairs[bPairs.length - matched.length].id); }
+      }
+    }).catch(function (err) {
+      console.error('加载失败', err);
+      done++;
+      if (done === matched.length) {
+        btn.disabled = false; btn.textContent = '＋ 添加 ' + matched.length + ' 组对比';
+        renderBatchPairs(); updateBatchSummary();
+      }
+    });
+  });
+}
+
+function addBatchPair() {
+  if (!bImgA || !bImgB) return;
+  bCounter++;
+  var nm = document.getElementById('batch-name-input').value.trim() || ('对比组 ' + bCounter);
+  bPairs.push({ id: bCounter, name: nm, imgA: bImgA, imgB: bImgB, status: 'waiting', diffs: [] });
+  // 重置
+  bImgA = null; bImgB = null;
+  ['a', 'b'].forEach(function (w) {
+    document.getElementById('bprev-' + w).style.display = 'none';
+    document.getElementById('bph-' + w).style.display = '';
+    document.getElementById('buz-' + w).classList.remove('loaded');
+    document.getElementById('binp-' + w).value = '';
+  });
+  document.getElementById('batch-name-input').value = '';
+  document.getElementById('add-pair-btn').disabled = true;
+  renderBatchPairs(); updateBatchSummary();
+}
+
+function renderBatchPairs() {
+  var el = document.getElementById('batch-pairs');
+  document.getElementById('batch-count').textContent = bPairs.length + ' 组';
+  if (!bPairs.length) { el.innerHTML = '<div class="diff-empty">在上方上传图片后点击添加</div>'; return; }
+  el.innerHTML = bPairs.map(function (p) {
+    var tagCls = { waiting: 'bp-waiting', running: 'bp-running', done: 'bp-done' }[p.status];
+    var tagTxt = { waiting: '待分析', running: '分析中…', done: p.diffs.length + ' 差异' }[p.status];
+    var sel = p.id === selPairId ? ' sel' : '';
+    var pend = p.diffs.filter(function (d) { return d.status === 'pending'; }).length;
+    var prog = p.status === 'done' ? Math.min(100, p.diffs.length * 5) : 0;
+    // 生成缩略图
+    var thumbHtml = p.imgA ? '<img src="' + p.imgA.url + '" style="width:30px;height:20px;object-fit:cover;border-radius:3px;margin-right:6px">' : '';
+    return '<div class="bp-item' + sel + '" onclick="selectPair(' + p.id + ')">' +
+           '<div style="display:flex;align-items:center;margin-bottom:4px">' + thumbHtml +
+           '<div style="flex:1"><div class="bp-name">' + esc(p.name) + '</div></div>' +
+           '<button onclick="event.stopPropagation();removePair(' + p.id + ')" style="background:none;border:none;color:#3a3a58;cursor:pointer;font-size:12px;padding:0 2px;flex-shrink:0">✕</button>' +
+           '</div>' +
+           '<div class="bp-meta"><span class="bp-tag ' + tagCls + '">' + tagTxt + '</span>' +
+           (p.status === 'done' && pend ? '<span style="font-size:9px;color:#f5b942">待修 ' + pend + '</span>' : '') +
+           (p.status === 'waiting' ? '<button onclick="event.stopPropagation();runPair(' + p.id + ')" style="margin-left:auto;background:none;border:1px solid #7c6af7;color:#7c6af7;border-radius:3px;cursor:pointer;font-size:9px;padding:1px 6px">分析</button>' : '') +
+           '</div>' +
+           (p.status === 'done' ? '<div class="prog-wrap"><div class="prog-bar" style="width:' + prog + '%"></div></div>' : '') +
+           '</div>';
+  }).join('');
+}
+
+function selectPair(id) {
+  selPairId = id;
+  renderBatchPairs();
+  var p = bPairs.find(function (x) { return x.id === id; });
+  if (!p) return;
+  renderBatchCanvas(p);
+  renderBatchResults(p);
+  closeBatchDetail();
+}
+
+function removePair(id) {
+  bPairs = bPairs.filter(function (p) { return p.id !== id; });
+  if (selPairId === id) { selPairId = null; document.getElementById('batch-canvas-inner').innerHTML = ''; document.getElementById('batch-empty').style.display = 'flex'; document.getElementById('batch-result-list').innerHTML = '<div class="diff-empty">选择对比组后显示</div>'; }
+  renderBatchPairs(); updateBatchSummary(); closeBatchDetail();
+}
+
+function batchClearAll() {
+  if (bPairs.length && !confirm('确定清空全部对比组？')) return;
+  bPairs = []; selPairId = null;
+  document.getElementById('batch-canvas-inner').innerHTML = '';
+  document.getElementById('batch-empty').style.display = 'flex';
+  document.getElementById('batch-result-list').innerHTML = '<div class="diff-empty">对比完成后显示汇总</div>';
+  renderBatchPairs(); updateBatchSummary(); closeBatchDetail();
+}
+
+// 分析单组
+function runPair(id) {
+  var p = bPairs.find(function (x) { return x.id === id; });
+  if (!p || p.status === 'running') return;
+  p.status = 'running'; renderBatchPairs();
+  if (selPairId === id) { document.getElementById('batch-analyzing').classList.add('show'); document.getElementById('batch-empty').style.display = 'none'; }
+  pixelDiff(p.imgA, p.imgB, function (pr) { if (selPairId === id) document.getElementById('batch-prog').textContent = pr; }, sensitivity.thresh, sensitivity.minArea).then(function (res) {
+    p.diffs = res; p.status = 'done';
+    if (selPairId === id) { document.getElementById('batch-analyzing').classList.remove('show'); renderBatchCanvas(p); renderBatchResults(p); }
+    renderBatchPairs(); updateBatchSummary();
+  });
+}
+
+// 批量全部分析（带全局进度）
+function batchAnalyzeAll() {
+  var q = bPairs.filter(function (p) { return p.status === 'waiting'; });
+  if (!q.length) { alert('没有待分析的对比组'); return; }
+  document.getElementById('btn-batch-all').disabled = true;
+  document.getElementById('batch-analyzing').classList.add('show');
+  var total = q.length;
+  var i = 0;
+  function next() {
+    if (i >= total) {
+      document.getElementById('batch-analyzing').classList.remove('show');
+      document.getElementById('btn-batch-all').disabled = false;
+      updateBatchSummary(); renderBatchPairs();
+      return;
+    }
+    var p = q[i];
+    p.status = 'running'; renderBatchPairs();
+    if (selPairId === p.id) { document.getElementById('batch-empty').style.display = 'none'; }
+    document.getElementById('batch-prog').textContent = '[' + (i + 1) + '/' + total + '] ' + esc(p.name) + ': 分析中...';
+    document.getElementById('batch-global-prog').style.width = ((i) / total * 100) + '%';
+    document.getElementById('batch-global-txt').textContent = (i) + '/' + total + ' 完成';
+    pixelDiff(p.imgA, p.imgB, function (pr) {
+      if (selPairId === p.id) document.getElementById('batch-prog').textContent = '[' + (i + 1) + '/' + total + '] ' + esc(p.name) + ': ' + pr;
+    }, sensitivity.thresh, sensitivity.minArea).then(function (res) {
+      p.diffs = res; p.status = 'done';
+      if (selPairId === p.id) { renderBatchCanvas(p); renderBatchResults(p); }
+      i++;
+      document.getElementById('batch-global-prog').style.width = (i / total * 100) + '%';
+      document.getElementById('batch-global-txt').textContent = i + '/' + total + ' 完成';
+      renderBatchPairs(); updateBatchSummary();
+      next();
+    });
+  }
+  next();
+}
+
+function renderBatchCanvas(p) {
+  var inner = document.getElementById('batch-canvas-inner');
+  document.getElementById('batch-empty').style.display = 'none';
+  var area = document.getElementById('batch-canvas'), aw = area.clientWidth || 600, ah = area.clientHeight || 400, pad = 48;
+  var maxW = Math.floor((aw - pad - 8) / 2), maxH = ah - pad;
+  var base = fitSize(p.imgA.w, p.imgA.h, maxW, maxH), W = base.w, H = base.h;
+  var sx = W / p.imgA.w, sy = H / p.imgA.h;
+  var ovs = p.diffs.map(function (d) {
+    var tc = TC[d.type] || '#7c6af7', x = Math.round(d.x * sx), y = Math.round(d.y * sy), w = Math.max(Math.round(d.w * sx), 6), h = Math.max(Math.round(d.h * sy), 6);
+    return '<div class="diff-ov" data-id="' + d.id + '" style="left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px;border-color:' + tc + ';background:' + tc + '22"><div class="diff-ov-n" style="background:' + tc + '">' + d.id + '</div></div>';
+  }).join('');
+  var fA = '<div class="img-frame" style="width:' + W + 'px;height:' + H + 'px"><span class="frame-lbl" style="background:rgba(124,106,247,.85)">A</span><img src="' + p.imgA.url + '" style="position:absolute;top:0;left:0;width:' + W + 'px;height:' + H + 'px"></div>';
+  var fB = '<div class="img-frame" style="width:' + W + 'px;height:' + H + 'px"><span class="frame-lbl" style="background:rgba(240,81,107,.85)">B</span><img src="' + p.imgB.url + '" style="position:absolute;top:0;left:0;width:' + W + 'px;height:' + H + 'px">' + ovs + '</div>';
+  inner.innerHTML = '<div style="display:flex;flex-direction:column;gap:4px"><div style="font-size:11px;color:#7a7a9a;font-family:monospace;margin-bottom:4px">' + esc(p.name) + (p.status === 'waiting' ? ' · <span style="color:#3a3a58">未分析</span>' : ' · <span style="color:#00d4a0">' + p.diffs.length + ' 处差异</span>') + '</div><div style="display:flex;gap:6px">' + fA + fB + '</div>' + (p.status === 'waiting' ? '<div style="margin-top:8px;text-align:center"><button class="btn-p" onclick="runPair(' + p.id + ')"><svg style="display:inline-block;vertical-align:middle;margin-right:4px" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.5" cy="6.5" r="4.5"/><line x1="10" y1="10" x2="14" y2="14"/></svg> 分析此组</button></div>' : '') + '</div>';
+}
+
+function renderBatchResults(p) {
+  var el = document.getElementById('batch-result-list');
+  if (!p.diffs.length) { el.innerHTML = '<div class="diff-empty">' + (p.status === 'waiting' ? '点击「分析此组」开始检测' : '未检出差异') + '</div>'; return; }
+  el.innerHTML = p.diffs.map(function (d) {
+    var tc = TC[d.type] || '#7c6af7';
+    return '<div class="br-item" onclick="showBatchDetail(' + p.id + ',' + d.id + ')"><span class="di-num">' + d.id + '</span><div class="di-info"><span class="di-tag" style="background:' + tc + '22;color:' + tc + '">' + d.label + '</span><div class="di-desc">' + d.desc + '</div><div class="di-pos">' + d.x + ',' + d.y + ' / ' + d.w + '×' + d.h + '</div></div><div class="di-dot" style="background:' + SC[d.status] + '"></div></div>';
+  }).join('');
+}
+
+function updateBatchSummary() {
+  var done = bPairs.filter(function (p) { return p.status === 'done'; });
+  var total = done.reduce(function (s, p) { return s + p.diffs.length; }, 0);
+  var pend = done.reduce(function (s, p) { return s + p.diffs.filter(function (d) { return d.status === 'pending'; }).length; }, 0);
+  document.getElementById('bs-pairs').textContent = bPairs.length;
+  document.getElementById('bs-total').textContent = total;
+  document.getElementById('bs-pending').textContent = pend;
+}
+
+// 批量差异详情浮动面板
+function showBatchDetail(pairId, diffId) {
+  var p = bPairs.find(x => x.id === pairId);
+  if (!p) return;
+  var d = p.diffs.find(x => x.id === diffId);
+  if (!d) return;
+  var tc = TC[d.type] || '#7c6af7';
+  var cmp = d.type === 'color' ? '<div>设计稿: ' + d.design + ' → 实现稿: ' + d.impl + '</div>' : '<div>' + d.design + ' → ' + d.impl + '</div>';
+  var sbtns = [['pending', '待修复', '#f5b942'], ['fixed', '已修复', '#00d4a0'], ['ignored', '忽略', '#3a3a58']].map(function (s) {
+    var act = d.status === s[0];
+    return '<button class="sbtn" onclick="setBatchDiffStatus(' + pairId + ',' + diffId + ',\'' + s[0] + '\')" style="border:1px solid ' + (act ? s[2] : s[2] + '55') + ';color:' + (act ? s[2] : s[2] + '88') + ';background:' + (act ? s[2] + '22' : 'transparent') + '">' + s[1] + '</button>';
+  }).join('');
+  var html = '<div><span class="di-tag" style="background:' + tc + '22;color:' + tc + '">' + d.label + '</span></div>' +
+             '<div style="margin:6px 0">位置: X' + d.x + ' Y' + d.y + ' W' + d.w + ' H' + d.h + '</div>' +
+             '<div>' + cmp + '</div>' +
+             '<div class="status-btns" style="margin:8px 0">' + sbtns + '</div>' +
+             '<textarea placeholder="备注..." onchange="setBatchNote(' + pairId + ',' + diffId + ',this.value)">' + (d.note || '') + '</textarea>';
+  document.getElementById('batch-detail-content').innerHTML = html;
+  document.getElementById('batch-detail-popup').style.display = 'flex';
+}
+function closeBatchDetail() { document.getElementById('batch-detail-popup').style.display = 'none'; }
+function setBatchDiffStatus(pairId, diffId, status) {
+  var p = bPairs.find(x => x.id === pairId);
+  if (p) { var d = p.diffs.find(x => x.id === diffId); if (d) { d.status = status; } }
+  if (selPairId === pairId) { renderBatchResults(p); }
+  updateBatchSummary();
+  closeBatchDetail();
+}
+function setBatchNote(pairId, diffId, note) {
+  var p = bPairs.find(x => x.id === pairId);
+  if (p) { var d = p.diffs.find(x => x.id === diffId); if (d) d.note = note; }
+}
+
+// ── 导出 ───────────────────────────────────────────────────────────────────
+function handleExport() { mode === 'batch' ? exportBatch('md') : exportSingle('md'); }
+
+function exportSingle(fmt) {
+  if (!diffs.length) { alert('请先进行对比分析'); return; }
+  var lines = ['# PixelDiff 差异报告', '生成时间: ' + new Date().toLocaleString('zh-CN'), '总差异: ' + diffs.length, ''];
+  diffs.forEach(function (d) {
+    lines.push('## #' + d.id + ' [' + d.label + '] ' + d.desc, '- 位置: X:' + d.x + ' Y:' + d.y + ' W:' + d.w + ' H:' + d.h, '- 设计稿: ' + d.design + '  实现稿: ' + d.impl, '- 状态: ' + d.status, (d.note ? '- 备注: ' + d.note : ''), '');
+  });
+  dl(lines.join('\n'), 'PixelDiff_' + ts() + '.md');
+}
+
+function exportBatch(fmt) {
+  var done = bPairs.filter(function (p) { return p.status === 'done'; });
+  if (!done.length) { alert('没有已完成的对比组'); return; }
+  if (fmt === 'csv') {
+    var rows = [['组名', '#', '类型', '描述', 'X', 'Y', 'W', 'H', '设计稿', '实现稿', '状态']];
+    done.forEach(function (p) { p.diffs.forEach(function (d) { rows.push([p.name, d.id, d.label, d.desc, d.x, d.y, d.w, d.h, d.design, d.impl, d.status]); }); });
+    dl(rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(','); }).join('\n'), 'PixelDiff_Batch_' + ts() + '.csv');
+    return;
+  }
+  var lines = ['# PixelDiff 批量对比报告', '生成时间: ' + new Date().toLocaleString('zh-CN'), '对比组: ' + done.length + '  总差异: ' + done.reduce(function (s, p) { return s + p.diffs.length; }, 0), ''];
+  done.forEach(function (p) {
+    lines.push('## ' + p.name + ' (' + p.diffs.length + ' 处差异)', '');
+    p.diffs.forEach(function (d) { lines.push('### #' + d.id + ' [' + d.label + '] ' + d.desc, '- 位置: X:' + d.x + ' Y:' + d.y + ' W:' + d.w + ' H:' + d.h, '- 设计稿: ' + d.design + '  实现稿: ' + d.impl, '- 状态: ' + d.status, ''); });
+  });
+  dl(lines.join('\n'), 'PixelDiff_Batch_' + ts() + '.md');
+}
+
+// 导出标注图
+function exportAnnotatedImage() {
+  if (!imgB) { alert('请先上传实现稿（B）'); return; }
+  if (!diffs.length) { alert('请先进行对比分析'); return; }
+  renderAnnotated(imgB, diffs, imgA.w || imgB.w, imgA.h || imgB.h, 'PixelDiff_标注_' + ts() + '.png');
+}
+function renderAnnotated(imgData, ds, natW, natH, filename) {
+  var cv = document.createElement('canvas');
+  cv.width = natW; cv.height = natH;
+  var ctx = cv.getContext('2d');
+  var img = new Image();
+  img.onload = function () {
+    ctx.drawImage(img, 0, 0, natW, natH);
+    ds.forEach(function (d) {
+      var tc = TC[d.type] || '#7c6af7';
+      ctx.globalAlpha = 0.18; ctx.fillStyle = tc; ctx.fillRect(d.x, d.y, d.w, d.h);
+      ctx.globalAlpha = 1; ctx.strokeStyle = tc; ctx.lineWidth = Math.max(2, Math.round(natW / 400));
+      var sw = Math.max(d.w - 2, 0), sh = Math.max(d.h - 2, 0);
+      ctx.strokeRect(d.x + 1, d.y + 1, sw, sh);
+    });
+    cv.toBlob(function (blob) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = safeFilename(filename);
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    }, 'image/png');
+  };
+  img.src = imgData.url;
+}
+
+// 批量导出标注图（ZIP）
+function exportBatchAnnotatedImages() {
+  var done = bPairs.filter(function (p) { return p.status === 'done' && p.diffs.length; });
+  if (!done.length) { alert('没有已分析且有差异的对比组'); return; }
+  var zip = new JSZip();
+  var folder = zip.folder('PixelDiff_标注_' + ts());
+  var promises = [];
+  done.forEach(function (p) {
+    var pName = safeFilename(p.name);
+    promises.push(new Promise(function (resolve) {
+      renderAnnotatedToBlob(p.imgB, p.diffs, p.imgA.w, p.imgA.h, function (blob) {
+        folder.file(pName + '.png', blob);
+        resolve();
+      });
+    }));
+  });
+  Promise.all(promises).then(function () {
+    zip.generateAsync({ type: 'blob' }).then(function (content) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(content);
+      a.download = 'PixelDiff_Batch_' + ts() + '.zip';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    });
+  });
+}
+function renderAnnotatedToBlob(imgData, ds, natW, natH, callback) {
+  var cv = document.createElement('canvas');
+  cv.width = natW; cv.height = natH;
+  var ctx = cv.getContext('2d');
+  var img = new Image();
+  img.onload = function () {
+    ctx.drawImage(img, 0, 0, natW, natH);
+    ds.forEach(function (d) {
+      var tc = TC[d.type] || '#7c6af7';
+      ctx.globalAlpha = 0.18; ctx.fillStyle = tc; ctx.fillRect(d.x, d.y, d.w, d.h);
+      ctx.globalAlpha = 1; ctx.strokeStyle = tc; ctx.lineWidth = Math.max(2, Math.round(natW / 400));
+      var sw = Math.max(d.w - 2, 0), sh = Math.max(d.h - 2, 0);
+      ctx.strokeRect(d.x + 1, d.y + 1, sw, sh);
+    });
+    cv.toBlob(callback, 'image/png');
+  };
+  img.src = imgData.url;
+}
+
+function dl(text, name) {
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = safeFilename(name);
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+// 快捷键
+document.addEventListener('keydown', function (e) {
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+  if (mode === 'single') {
+    if (e.key === '+' || e.key === '=') changeZoom(0.25);
+    if (e.key === '-') changeZoom(-0.25);
+    if (e.key === '0') resetZoom();
+  }
+});
+</script>
+</body>
+</html>
